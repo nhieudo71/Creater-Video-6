@@ -6,8 +6,10 @@
 import { useState, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { v4 as uuidv4 } from 'uuid';
-import { Download, Play, History, Trash2, FileText, Menu, X, Plus, Bookmark, ChevronDown } from 'lucide-react';
+import { Download, Play, History, Trash2, FileText, Menu, X, Plus, Bookmark, ChevronDown, Image as ImageIcon, Mic, RefreshCw, Volume2, Key } from 'lucide-react';
 import { generateContent } from './services/geminiService';
+import { generateThumbnail } from './services/imageService';
+import { generateTTS, VoiceName } from './services/ttsService';
 import { useHistory } from './hooks/useHistory';
 import { usePrompts } from './hooks/usePrompts';
 import { GeneratedContent } from './types';
@@ -24,10 +26,29 @@ export default function App() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null);
 
+  const [activeTab, setActiveTab] = useState<'script' | 'thumbnail' | 'tts'>('script');
+
+  // Thumbnail State
+  const [thumbnailPrompt, setThumbnailPrompt] = useState('');
+  const [thumbnailUrl, setThumbnailUrl] = useState<string | null>(null);
+  const [isGeneratingThumbnail, setIsGeneratingThumbnail] = useState(false);
+
+  // TTS State
+  const [ttsText, setTtsText] = useState('');
+  const [ttsVoice, setTtsVoice] = useState<VoiceName>('Kore');
+  const [ttsInstruction, setTtsInstruction] = useState('');
+  const [ttsAudioUrl, setTtsAudioUrl] = useState<string | null>(null);
+  const [ttsSpeed, setTtsSpeed] = useState(1); // 1 is normal
+  const [ttsPitch, setTtsPitch] = useState(1); // 1 is normal
+  const [isGeneratingTTS, setIsGeneratingTTS] = useState(false);
+
   const [showPromptList, setShowPromptList] = useState(false);
   const [promptName, setPromptName] = useState('');
   const [isSavingPrompt, setIsSavingPrompt] = useState(false);
   
+  const [userApiKey, setUserApiKey] = useState(localStorage.getItem('user_gemini_api_key') || '');
+  const [showSettings, setShowSettings] = useState(false);
+
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -69,7 +90,7 @@ export default function App() {
     setSelectedHistoryId(null);
     
     try {
-      const generatedMarkdown = await generateContent(title, userPrompt);
+      const generatedMarkdown = await generateContent(title, userPrompt, userApiKey);
       setOutput(generatedMarkdown);
       
       const newItem: GeneratedContent = {
@@ -100,6 +121,55 @@ export default function App() {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+  };
+
+  const handleGenerateThumbnail = async () => {
+    if (!thumbnailPrompt.trim()) {
+      alert('Vui lòng nhập prompt tạo ảnh.');
+      return;
+    }
+    setIsGeneratingThumbnail(true);
+    try {
+      const url = await generateThumbnail(thumbnailPrompt, "16:9", userApiKey);
+      setThumbnailUrl(url);
+    } catch (e) {
+      alert('Lỗi khi tạo ảnh thumbnail. Vui lòng kiểm tra API Key.');
+    } finally {
+      setIsGeneratingThumbnail(false);
+    }
+  };
+
+  const TTS_VOICE_PRESETS = [
+    { label: "Trầm ấm", prompt: "[Speak with a deep, warm, and soothing tone]" },
+    { label: "Kể chuyện", prompt: "[Speak in an engaging, narrative storytelling style, with expressive pauses]" },
+    { label: "Tâm sự", prompt: "[Speak slowly, softly, with empathy like a late-night talk show host]" },
+    { label: "Phân tích", prompt: "[Speak clearly, professionally, and objectively, like a news anchor]" },
+  ];
+
+  const handleGenerateTTS = async () => {
+    if (!ttsText.trim()) {
+      alert('Vui lòng nhập văn bản muốn đọc.');
+      return;
+    }
+    setIsGeneratingTTS(true);
+    setTtsAudioUrl(null);
+    try {
+      let speedText = "";
+      if (ttsSpeed < 1) speedText = "[Speak very slowly] ";
+      if (ttsSpeed > 1) speedText = "[Speak fast] ";
+
+      let pitchText = "";
+      if (ttsPitch < 1) pitchText = "[Speak with a lower pitch] ";
+      if (ttsPitch > 1) pitchText = "[Speak with a higher pitch] ";
+
+      const finalInstruction = [speedText, pitchText, ttsInstruction].filter(Boolean).join(" ");
+      const audioUrl = await generateTTS(ttsText, ttsVoice, finalInstruction, userApiKey);
+      setTtsAudioUrl(audioUrl);
+    } catch (e) {
+      alert('Lỗi khi tạo âm thanh. Vui lòng kiểm tra API Key.');
+    } finally {
+      setIsGeneratingTTS(false);
+    }
   };
 
   const loadHistoryItem = (item: GeneratedContent) => {
@@ -185,7 +255,14 @@ export default function App() {
           )}
         </div>
         
-        <div className="p-4 bg-slate-50 border-t border-slate-200">
+        <div className="p-4 bg-slate-50 border-t border-slate-200 flex flex-col gap-2">
+          <button 
+            onClick={() => setShowSettings(true)}
+            className="w-full py-2 flex items-center justify-center gap-2 text-sm font-medium text-indigo-600 hover:text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded transition-colors"
+          >
+            <Key className="w-4 h-4" />
+             Cài đặt API Key
+          </button>
           <button 
             onClick={handleNew}
             className="w-full py-2 flex items-center justify-center gap-2 text-sm font-medium text-slate-600 hover:text-slate-900 transition-colors"
@@ -195,6 +272,51 @@ export default function App() {
           </button>
         </div>
       </aside>
+
+      {/* Settings Modal */}
+      {showSettings && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-md p-6 animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+                <Key className="w-5 h-5 text-indigo-600" /> Cấu hình API Key
+              </h3>
+              <button onClick={() => setShowSettings(false)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            
+            <p className="text-sm text-slate-500 mb-4 leading-relaxed">
+              Nhập Google Gemini API Key của bạn để sử dụng công cụ. Việc lưu trữ diễn ra hoàn toàn trên trình duyệt của bạn.
+            </p>
+
+            <div className="mb-6">
+              <label className="block text-xs font-bold text-slate-500 uppercase mb-2">Gemini API Key</label>
+              <input
+                type="password"
+                value={userApiKey}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setUserApiKey(val);
+                  localStorage.setItem('user_gemini_api_key', val);
+                }}
+                placeholder="AIzaSy..."
+                className="w-full px-4 py-2.5 border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-sm text-slate-800 placeholder:text-slate-400"
+              />
+              <p className="text-[11px] text-slate-400 mt-2">
+                 Ứng dụng sẽ sử dụng model <span className="font-mono text-indigo-600">gemini-2.5-flash</span> cho kịch bản. Nếu để trống, sẽ dùng bộ key dự phòng (nếu có).
+              </p>
+            </div>
+
+            <button
+               onClick={() => setShowSettings(false)}
+               className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-medium rounded-lg transition-colors"
+            >
+               Lưu & Đóng
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main Content */}
       <main className="flex-1 flex flex-col h-full overflow-hidden">
@@ -215,7 +337,7 @@ export default function App() {
             </div>
           </div>
           
-          {output && (
+          {output && activeTab === 'script' && (
              <button
                onClick={() => handleDownload(output, title)}
                className="flex items-center gap-2 px-4 py-2 bg-indigo-50 text-indigo-700 rounded-md text-sm font-medium border border-indigo-100 hover:bg-indigo-100 transition-colors"
@@ -376,16 +498,185 @@ export default function App() {
 
           {/* Result Panel */}
           <div className="w-full lg:h-full lg:w-7/12 xl:w-2/3 flex flex-col bg-[#F8FAFC]">
-            <div className="px-6 py-4 border-b border-slate-200 bg-white flex justify-between items-center shrink-0">
-               <h3 className="text-sm font-bold text-slate-700 mb-0">Nội dung chi tiết</h3>
-               <span className="text-[11px] font-mono bg-slate-100 px-2 py-0.5 rounded text-slate-600 border border-slate-200">Markdown</span>
-            </div>
-            <div className="flex-1 lg:overflow-y-auto p-4 md:p-6 border-l border-slate-200 lg:border-l-0">
-              <div className={`bg-white border border-slate-200 rounded-xl p-4 md:p-6 min-h-[300px] lg:min-h-full font-sans text-sm leading-relaxed text-slate-700 shadow-sm ${!output ? 'opacity-50' : ''}`}>
-                <div className="prose prose-slate max-w-none">
-                  <ReactMarkdown>{displayOutput}</ReactMarkdown>
-                </div>
+            <div className="px-6 border-b border-slate-200 bg-white flex items-center shrink-0">
+              <div className="flex gap-6 h-14">
+                <button
+                  onClick={() => setActiveTab('script')}
+                  className={`flex items-center gap-2 text-sm font-medium border-b-2 transition-colors ${activeTab === 'script' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500 hover:text-slate-700'}`}
+                >
+                  <FileText className="w-4 h-4" /> Kịch bản
+                </button>
+                <button
+                  onClick={() => setActiveTab('thumbnail')}
+                  className={`flex items-center gap-2 text-sm font-medium border-b-2 transition-colors ${activeTab === 'thumbnail' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500 hover:text-slate-700'}`}
+                >
+                  <ImageIcon className="w-4 h-4" /> Thumbnail
+                </button>
+                <button
+                  onClick={() => setActiveTab('tts')}
+                  className={`flex items-center gap-2 text-sm font-medium border-b-2 transition-colors ${activeTab === 'tts' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500 hover:text-slate-700'}`}
+                >
+                  <Mic className="w-4 h-4" /> Giọng đọc
+                </button>
               </div>
+            </div>
+            
+            <div className="flex-1 lg:overflow-y-auto p-4 md:p-6 border-l border-slate-200 lg:border-l-0">
+              
+              {/* Script Tab Content */}
+              {activeTab === 'script' && (
+                <div className={`bg-white border border-slate-200 rounded-xl p-4 md:p-6 min-h-[300px] lg:min-h-full font-sans text-sm leading-relaxed text-slate-700 shadow-sm ${!output ? 'opacity-50' : ''}`}>
+                  <div className="prose prose-slate max-w-none">
+                    <ReactMarkdown>{displayOutput}</ReactMarkdown>
+                  </div>
+                </div>
+              )}
+
+              {/* Thumbnail Tab Content */}
+              {activeTab === 'thumbnail' && (
+                <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-6 min-h-[300px] lg:min-h-full flex flex-col gap-6 shadow-sm">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-500 uppercase mb-2">Prompt Tạo Thumbnail</label>
+                    <textarea
+                      value={thumbnailPrompt}
+                      onChange={(e) => setThumbnailPrompt(e.target.value)}
+                      placeholder="VD: A cinematic shot of a person looking stressed at bills..."
+                      className="w-full px-4 py-3 border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-sm text-slate-800 placeholder:text-slate-400 resize-y min-h-[100px]"
+                    />
+                    <button
+                      onClick={handleGenerateThumbnail}
+                      disabled={isGeneratingThumbnail || !thumbnailPrompt.trim()}
+                      className="mt-3 flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-300 text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors"
+                    >
+                      {isGeneratingThumbnail ? (
+                        <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                      ) : (
+                        <RefreshCw className="w-4 h-4" />
+                      )}
+                      Tạo ảnh Thumbnail
+                    </button>
+                  </div>
+
+                  <div className="flex-1 border-t border-slate-100 pt-6">
+                    <h4 className="text-sm font-bold text-slate-700 mb-4">Kết Quả:</h4>
+                    {thumbnailUrl ? (
+                      <div className="flex flex-col gap-4">
+                        <img 
+                           src={thumbnailUrl} 
+                           alt="Generated Thumbnail" 
+                           className="w-full max-w-2xl rounded border border-slate-200 shadow-sm object-cover aspect-video" 
+                           referrerPolicy="no-referrer" 
+                        />
+                        <a
+                          href={thumbnailUrl}
+                          download={`thumbnail-${Date.now()}.jpg`}
+                          className="w-fit flex items-center gap-2 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md text-sm font-medium transition-colors"
+                        >
+                          <Download className="w-4 h-4" /> Tải ảnh về máy
+                        </a>
+                      </div>
+                    ) : (
+                      <div className="text-sm text-slate-400 italic">Chưa có ảnh nào được tạo.</div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* TTS Tab Content */}
+              {activeTab === 'tts' && (
+                <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-6 min-h-[300px] lg:min-h-full flex flex-col gap-5 shadow-sm">
+                  
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase mb-2">Chọn Giọng Đọc</label>
+                      <select 
+                        value={ttsVoice}
+                        onChange={(e) => setTtsVoice(e.target.value as VoiceName)}
+                        className="w-full px-4 py-2.5 border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-sm text-slate-800 bg-white"
+                      >
+                        <option value="Kore">Kore (Giọng tự nhiên, thân thiện)</option>
+                        <option value="Puck">Puck (Giọng nam nhẹ nhàng)</option>
+                        <option value="Charon">Charon (Giọng nam trầm, dứt khoát)</option>
+                        <option value="Fenrir">Fenrir (Giọng nam mạnh mẽ)</option>
+                        <option value="Zephyr">Zephyr (Giọng nữ ấm áp)</option>
+                      </select>
+                    </div>
+                    
+                    <div className="flex flex-col gap-2 justify-end">
+                       <label className="block text-xs font-bold text-slate-500 uppercase">Gợi ý phong cách (Click để chọn):</label>
+                       <div className="flex flex-wrap gap-2">
+                         {TTS_VOICE_PRESETS.map((preset, idx) => (
+                           <button 
+                             key={idx}
+                             onClick={() => setTtsInstruction(preset.prompt)}
+                             className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded text-xs font-medium transition-colors"
+                           >
+                             {preset.label}
+                           </button>
+                         ))}
+                       </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase mb-2">Tốc độ (Speed: {ttsSpeed})</label>
+                      <input 
+                        type="range" min="0.5" max="2" step="0.1" 
+                        value={ttsSpeed} onChange={(e) => setTtsSpeed(parseFloat(e.target.value))}
+                        className="w-full accent-indigo-600"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase mb-2">Độ cao (Pitch: {ttsPitch})</label>
+                      <input 
+                        type="range" min="0.5" max="2" step="0.1" 
+                        value={ttsPitch} onChange={(e) => setTtsPitch(parseFloat(e.target.value))}
+                        className="w-full accent-indigo-600"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                     <label className="block text-xs font-bold text-slate-500 uppercase mb-2">Hướng dẫn thêm cho giọng đọc (Instruction)</label>
+                     <input
+                        type="text"
+                        value={ttsInstruction}
+                        onChange={(e) => setTtsInstruction(e.target.value)}
+                        placeholder="VD: Speak slowly and with a deep pitch..."
+                        className="w-full px-4 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-sm text-slate-800 placeholder:text-slate-400"
+                      />
+                  </div>
+
+                  <div className="flex-1 flex flex-col min-h-[150px]">
+                    <label className="block text-xs font-bold text-slate-500 uppercase mb-2">Nội dung cần đọc</label>
+                    <textarea
+                      value={ttsText}
+                      onChange={(e) => setTtsText(e.target.value)}
+                      placeholder="Dán đoạn kịch bản cần chuyển thành giọng nói vào đây..."
+                      className="w-full flex-1 px-4 py-3 border border-slate-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-sm text-slate-800 placeholder:text-slate-400 resize-y"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-4 border-t border-slate-100 pt-4">
+                    <button
+                      onClick={handleGenerateTTS}
+                      disabled={isGeneratingTTS || !ttsText.trim()}
+                      className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-300 text-white text-sm font-medium px-6 py-2.5 rounded-lg transition-colors"
+                    >
+                      {isGeneratingTTS ? (
+                        <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                      ) : (
+                        <Volume2 className="w-4 h-4" />
+                      )}
+                      Tạo Âm Thanh
+                    </button>
+                    {ttsAudioUrl && (
+                      <audio controls src={ttsAudioUrl} className="h-10"></audio>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 

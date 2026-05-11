@@ -1,8 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
 
-// Initialize the API client
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-
 const SYSTEM_INSTRUCTION = `
 BẠN LÀ MỘT HỆ THỐNG AI CHUYÊN TẠO NỘI DUNG YOUTUBE FACELESS TÀI CHÍNH CÁ NHÂN 
 CHO NGƯỜI ĐI LÀM, HOẠT ĐỘNG THEO WORKFLOW TUYẾN TÍNH KHÔNG BỎ SÓT BƯỚC.
@@ -117,10 +114,16 @@ Xuất kết quả Markdown rõ ràng theo đúng thứ tự từ PHẦN 1 → P
 Tuyệt đối không hỏi lại người dùng, không tạo nội dung ngoài quy trình.
 `;
 
-export async function generateContent(title: string, userPrompt: string) {
+export async function generateContent(title: string, userPrompt: string, apiKey?: string) {
+  const currentKey = apiKey || process.env.GEMINI_API_KEY;
+  if (!currentKey) {
+    throw new Error('API Key is missing. Vui lòng nhập API Key.');
+  }
+  const ai = new GoogleGenAI({ apiKey: currentKey });
+  
   try {
     const response = await ai.models.generateContent({
-      model: 'gemini-2.5-pro',
+      model: 'gemini-2.5-flash',
       contents: [
         {
           role: 'user',
